@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Прогулка по стенду</title>
+<meta name="claude:search" content="Трёхмерный стенд 5 на 5 метров, по которому можно ходить в браузере: купюра из света, круглый депозитарий и стол с картой города. Тёмный зал, управление мышью, клавишами или пальцем, кнопки переносят к каждой зоне.">
+<meta name="robots" content="noindex,nofollow"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..700&display=swap">
+<style>
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:#05060a;color:#f3f4f8;color-scheme:dark;font:16px/1.4 'Golos Text',Arial,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer;outline-offset:-3px}
+h1{position:fixed;left:20px;top:18px;margin:0;font-size:20px;line-height:1.2;pointer-events:none}
+#tip{position:fixed;left:20px;top:46px;margin:0;color:#f3f4f8;font-size:15px;max-width:min(420px,calc(100% - 40px));pointer-events:none}
+nav{position:fixed;left:0;right:0;bottom:16px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 12px;pointer-events:none}
+nav button{pointer-events:auto;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:#1b1f2c;color:#f3f4f8;font:500 15px 'Golos Text',Arial,sans-serif;cursor:pointer}
+nav button:hover{background:#2b3146}nav button[aria-pressed=true]{background:#f3f4f8;color:#0b0813}:focus-visible{outline:3px solid #58c8ff}
+#play{position:fixed;left:50%;top:58%;transform:translateX(-50%);min-height:56px;padding:0 28px;border:0;border-radius:12px;background:#ffd36b;color:#0b0813;font:600 19px 'Golos Text',Arial,sans-serif;cursor:pointer}#play[hidden]{display:none}
+.look canvas{cursor:none}
+#load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#05060a}#load p{margin:0}
+#stick{display:none;position:fixed;left:20px;bottom:130px;width:112px;height:112px;border-radius:50%;background:#1b1f2ccc;touch-action:none}
+#stick i{position:absolute;left:34px;top:34px;width:44px;height:44px;border-radius:50%;background:#f3f4f8}
+@media(pointer:coarse){#stick{display:block;bottom:88px}nav{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;pointer-events:auto;scrollbar-width:none}nav button{flex:none}}
+.shot h1,.shot #tip,.shot nav,.shot #play,.shot #stick{display:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head><body>
+<canvas id="c" tabindex="0" aria-label="Трёхмерный стенд: купюра из света, круглый депозитарий, стол с картой города"></canvas>
+<h1>Стенд 5×5 м, пример</h1><p id="tip"></p>
+<nav id="nav" aria-label="Куда перейти"></nav><div id="stick" aria-hidden="true"><i></i></div>
+<button id="play">Войти на стенд</button>
+<div id="load" role="status"><p id="lt">Загружаем стенд</p></div>
+<script type="module">
+import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {Reflector} from 'three/addons/objects/Reflector.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+const $=i=>document.getElementById(i),cv=$('c'),touch=matchMedia('(pointer:coarse)').matches,calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const TIP=touch?'Ведите пальцем по экрану, чтобы повернуться. Круг слева двигает вас.':'Мышь поворачивает, ходить W A S D или стрелками, быстрее с Shift. Цифры 1–5 переносят к зонам, Esc отпускает мышь.';
+$('tip').textContent=TIP;$('play').hidden=touch;
+// координаты: x вправо, y вглубь стенда, z вверх (как в исходной сцене); в three это (x, z, -y)
+const V=(x,y,z)=>new T.Vector3(x,z,-y);
+const SPOTS=[
+ ['Вход',[.75,-4.7,1.65],[-.05,0,1.35]],
+ ['Купюра собирается',[-1.15,-5.2,1.62],[-1.15,0,1.5]],
+ ['Депозитарий',[.35,-.45,1.65],[-1.0,1.7,1.45]],
+ ['Стол с картой города',[.55,-.65,1.8],[1.75,1.15,.85]],
+ ['Весь стенд',[4.3,-4.2,3.9],[0,.1,.8]]];
+try{
+const R=new T.WebGLRenderer({canvas:cv,antialias:false,powerPreference:'high-performance',preserveDrawingBuffer:true});
+R.setPixelRatio(Math.min(devicePixelRatio,touch?1.5:2));R.toneMapping=T.NeutralToneMapping;
+const S=new T.Scene();S.background=new T.Color(0x8d9ab3);S.fog=new T.Fog(0x8d9ab3,10,30);
+const C=new T.PerspectiveCamera(58,1,.05,60);C.rotation.order='YXZ';
+S.add(new T.HemisphereLight(0xeaf0ff,0x8f99ad,2.7));
+for(const [x,y,z,c,p] of [[-3,-3,4,0xa9c4ff,30],[3,-2,4,0xffd9b8,16],[-.6,.6,1.5,0x4f9bff,7],[1.6,.8,1.9,0x9fb8ff,4]]){const l=new T.PointLight(c,p,9);l.position.copy(V(x,y,z));S.add(l)}
+const get=async(u,f)=>{const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);if(!f)return r.json();const d=r.body.getReader(),a=[];let n=0;for(;;){const {done,value}=await d.read();if(done)break;a.push(value);n+=value.length;f(n)}return new Blob(a).arrayBuffer()};
+const G=window.STAND?JSON.parse(window.STAND.grads):await get('grads.json');
+const raw=window.STAND?null:await get('stand.json',n=>$('lt').textContent='Загружаем стенд: '+(n/1e6).toFixed(1).replace('.',',')+' МБ');
+$('lt').textContent='Собираем сцену';
+const b64=window.STAND?window.STAND.glb:JSON.parse(new TextDecoder().decode(raw)).glb,buf=Uint8Array.from(atob(b64),c=>c.charCodeAt(0)).buffer;
+const g=await new GLTFLoader().parseAsync(buf,'');
+const ramp=s=>{const k=document.createElement('canvas');k.width=256;k.height=1;const x=k.getContext('2d'),q=x.createLinearGradient(0,0,256,0);s.forEach(([p,c])=>q.addColorStop(p,c));x.fillStyle=q;x.fillRect(0,0,256,1);const t=new T.CanvasTexture(k);t.colorSpace=T.SRGBColorSpace;return t};
+g.scene.updateMatrixWorld(true);
+g.scene.traverse(o=>{if(!o.isMesh)return;const m=o.material,q=G[m.name];
+ if(q){const p=o.geometry.attributes.position,u=new Float32Array(p.count*2),v=new T.Vector3();
+  for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).applyMatrix4(o.matrixWorld);const w=q.axis==='X'?v.x:q.axis==='Y'?-v.z:v.y/q.kz;u[2*i]=(w-q.lo)/(q.hi-q.lo);u[2*i+1]=.5}
+  o.geometry.setAttribute('uv',new T.BufferAttribute(u,2));o.material=new T.MeshBasicMaterial({map:ramp(q.stops)});o.material.color.setScalar(q.e)}
+ else if(m.emissiveMap){o.material=new T.MeshBasicMaterial({map:m.emissiveMap,transparent:m.transparent,side:T.DoubleSide});o.material.color.setScalar(Math.max(.9,Math.min(1.4,m.emissiveIntensity)))}
+ else if(m.emissive.getHex()&&m.emissiveIntensity>.5){o.material=new T.MeshBasicMaterial({color:m.emissive.clone().multiplyScalar(Math.min(m.emissiveIntensity,2.6))})}
+ else if(m.transmission){o.material=new T.MeshBasicMaterial({color:0xbfd6ff,transparent:true,opacity:.04,depthWrite:false})}
+ else{m.metalness=Math.min(m.metalness,.4);m.roughness=1;m.clearcoat=0;m.specularIntensity=.2}});
+S.add(g.scene);
+if(!touch){const f=new Reflector(new T.PlaneGeometry(4.98,4.98),{textureWidth:1024,textureHeight:1024,color:0x3a3d44});f.rotation.x=-Math.PI/2;f.position.y=.0135;
+ f.material.fragmentShader=f.material.fragmentShader.replace('gl_FragColor = vec4( blendOverlay( base.rgb, color ), 1.0 );','gl_FragColor = vec4( min(base.rgb,vec3(1.6))*.3 + vec3(.028,.036,.058), 1.0 );');S.add(f)}
+const E=new EffectComposer(R,new T.WebGLRenderTarget(8,8,{type:T.HalfFloatType,samples:4}));E.addPass(new RenderPass(S,C));const B=new UnrealBloomPass(new T.Vector2(8,8),.2,.4,1.0);E.addPass(B);E.addPass(new OutputPass());
+let dirty=true,yaw=0,pitch=0,fly=null;const pos=V(0,0,1.65),keys={},joy={x:0,y:0};
+const size=()=>{const w=innerWidth,h=innerHeight;R.setSize(w,h,false);E.setPixelRatio(R.getPixelRatio());E.setSize(w,h);C.aspect=w/h;C.fov=w<h?78:58;C.updateProjectionMatrix();dirty=true};addEventListener('resize',size);size();
+const look=(p,t)=>{const d=t.clone().sub(p);return[Math.atan2(-d.x,-d.z),Math.atan2(d.y,Math.hypot(d.x,d.z))]};
+const btn=[...SPOTS].map(([n],i)=>{const b=document.createElement('button');b.id='s'+i;b.textContent=touch?n:(i+1)+'. '+n;b.onclick=()=>go(i);$('nav').append(b);return b});
+const mark=i=>btn.forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+function go(i,now){const [,p,t]=SPOTS[i],a=V(...p),[y,q]=look(a,V(...t));mark(i);btn[i].scrollIntoView({block:'nearest',inline:'center'});const dy=((y-yaw+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;
+ if(now||calm){pos.copy(a);yaw=y;pitch=q;fly=null}else fly={t:0,p0:pos.clone(),p1:a,y0:yaw,dy,q0:pitch,q1:q};dirty=true}
+// предметы, сквозь которые нельзя пройти (x, y в метрах)
+const hit=(x,y)=>{if(Math.abs(x)>7.5||y<-10||y>7)return true;
+ if(x>1.02&&x<2.5&&y>-.02&&y<2.22)return true;                                  // стол
+ const r=Math.hypot(x-CX,y-CY),a=(Math.atan2(y-CY,x-CX)*180/Math.PI+360)%360;if(r>1.34&&r<2.27&&a>74&&a<195)return true;   // депозитарий
+ return Math.abs(Math.abs(x)-2.44)<.25&&Math.abs(y+2.44)<.25};
+const CX=-.32,CY=.4;
+const turn=(dx,dy,k)=>{fly=null;yaw-=dx*k;pitch=Math.max(-1.3,Math.min(1.2,pitch-dy*k));dirty=true},cap=v=>Math.max(-160,Math.min(160,v));
+// палец: экран тянется за ним
+const drag={};cv.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')return;cv.setPointerCapture(e.pointerId);drag[e.pointerId]=[e.clientX,e.clientY];$('play').hidden=true});
+cv.addEventListener('pointermove',e=>{const d=drag[e.pointerId];if(!d)return;turn(d[0]-e.clientX,d[1]-e.clientY,.005);drag[e.pointerId]=[e.clientX,e.clientY]});
+for(const n of['pointerup','pointercancel'])cv.addEventListener(n,e=>delete drag[e.pointerId]);
+// мышь: захват курсора, как в игре; если браузер его не даёт, поворот идёт за курсором, а у края экрана продолжается сам
+let look2=false,edge=0,mx=null;
+const setLook=v=>{look2=v;edge=0;mx=null;document.body.classList.toggle('look',v&&!!document.pointerLockElement);$('play').hidden=v;if(!v)$('play').textContent='Вернуться на стенд'};
+const enter=()=>{if(touch){$('play').hidden=true;return}cv.focus({preventScroll:true});setLook(true);try{const p=cv.requestPointerLock();p&&p.catch&&p.catch(()=>{})}catch{}};
+$('play').onclick=enter;cv.addEventListener('click',e=>{if(e.pointerType!=='touch'&&!document.pointerLockElement)enter()});
+document.addEventListener('pointerlockchange',()=>setLook(!!document.pointerLockElement));
+addEventListener('mousemove',e=>{if(!look2)return;if(document.pointerLockElement)return turn(cap(e.movementX),cap(e.movementY),.0022);
+ if(e.target!==cv){edge=0;mx=null;return}if(mx)turn(e.clientX-mx[0],e.clientY-mx[1],.0036);mx=[e.clientX,e.clientY];const q=e.clientX/innerWidth;edge=q<.12?q/.12-1:q>.88?(q-.88)/.12:0});
+document.documentElement.addEventListener('mouseleave',()=>{edge=0;mx=null});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&look2&&!document.pointerLockElement)setLook(false);const n=e.code.match(/^(?:Digit|Numpad)([1-5])$/);if(n)go(n[1]-1)});
+const MV={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
+addEventListener('keydown',e=>{if(MV[e.code]){keys[e.code]=1;e.preventDefault()}if(e.key==='Shift')keys.sh=1});addEventListener('keyup',e=>{delete keys[e.code];if(e.key==='Shift')delete keys.sh});addEventListener('blur',()=>{for(const k in keys)delete keys[k]});
+const st=$('stick'),kn=st.firstElementChild,jm=e=>{const b=st.getBoundingClientRect();let x=(e.clientX-b.left-56)/42,y=(e.clientY-b.top-56)/42;const l=Math.max(1,Math.hypot(x,y));joy.x=x/l;joy.y=-y/l;kn.style.transform=`translate(${joy.x*34}px,${-joy.y*34}px)`};
+st.addEventListener('pointerdown',e=>{st.setPointerCapture(e.pointerId);jm(e)});st.addEventListener('pointermove',e=>{if(st.hasPointerCapture(e.pointerId))jm(e)});for(const n of['pointerup','pointercancel'])st.addEventListener(n,()=>{joy.x=joy.y=0;kn.style.transform=''});
+go(0,true);let last=performance.now();
+R.setAnimationLoop(now=>{const dt=Math.min(.05,(now-last)/1000);last=now;let x=joy.x,y=joy.y;for(const k in keys)if(MV[k]){x+=MV[k][0];y+=MV[k][1]}
+ if(edge){fly=null;yaw-=edge*1.6*dt;dirty=true}
+ if(x||y){fly=null;$('play').hidden=touch||$('play').hidden;mark(-1);const l=Math.max(1,Math.hypot(x,y)),v=(keys.sh?3.4:1.7)*dt/l,s=Math.sin(yaw),c=Math.cos(yaw),dx=(x*c-y*s)*v,dz=(-x*s-y*c)*v;
+  const in0=hit(pos.x,-pos.z);if(in0||!hit(pos.x+dx,-pos.z))pos.x+=dx;if(in0||!hit(pos.x,-(pos.z+dz)))pos.z+=dz;pos.y+=(1.65-pos.y)*Math.min(1,dt*5);dirty=true}
+ if(fly){fly.t=Math.min(1,fly.t+dt/1.6);const t=fly.t,e=t*t*(3-2*t);pos.lerpVectors(fly.p0,fly.p1,e);yaw=fly.y0+fly.dy*e;pitch=fly.q0+(fly.q1-fly.q0)*e;dirty=true;if(t===1)fly=null}
+ if(!dirty)return;dirty=false;C.position.copy(pos);C.rotation.set(pitch,yaw,0);E.render()});
+window.walk={go,at:(p,t)=>{pos.copy(V(...p));[yaw,pitch]=look(pos,V(...t));dirty=true},where:()=>[pos.x,-pos.z],look:()=>[+yaw.toFixed(3),+pitch.toFixed(3)]};
+$('load').remove()
+}catch(e){console.error(e);$('lt').textContent='Не получилось открыть 3D. Обновите страницу или откройте её в другом браузере.'}
+</script></body></html>
